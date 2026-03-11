@@ -1,0 +1,551 @@
+/app/frontend/app/(tabs)/history.tsx
+
+"import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Modal,
+  RefreshControl,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
+
+const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+interface Exercise {
+  id: string;
+  name: string;
+  category?: string;
+}
+
+interface SetData {
+  setNumber: number;
+  weight: number;
+  reps: number;
+}
+
+interface Workout {
+  id: string;
+  exerciseId: string;
+  exerciseName: string;
+  date: string;
+  sets: SetData[];
+}
+
+interface ExerciseStats {
+  maxWeight: number;
+  maxWorkout: Workout | null;
+  lastWorkout: Workout | null;
+  history: Workout[];
+}
+
+export default function HistoryScreen() {
+  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [selectedExercise, setSelectedExercise] = useState<Exercise | null>(null);
+  const [stats, setStats] = useState<ExerciseStats | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showExercisePicker, setShowExercisePicker] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadExercises();
+    }, [])
+  );
+
+  const loadExercises = async () => {
+    try {
+      setLoading(true);
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/exercises`);
+      
+      if (response.ok) {
+        const data = await response.json();
+        setExercises(data);
+      }
+    } catch (error) {
+      console.error('Error loading exercises:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadExerciseStats = async (exerciseId: string) => {
+    try {
+      setLoading(true);
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/workouts/stats/${exerciseId}`);
+      
+      if (response.ok) {
+        const data = await response.json();
+        setStats(data);
+      }
+    } catch (error) {
+      console.error('Error loading stats:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    if (selectedExercise) {
+      await loadExerciseStats(selectedExercise.id);
+    }
+    setRefreshing(false);
+  };
+
+  const handleExerciseSelect = (exercise: Exercise) => {
+    setSelectedExercise(exercise);
+    setShowExercisePicker(false);
+    loadExerciseStats(exercise.id);
+  };
+
+  const formatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('es-ES', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  };
+
+  const formatSets = (sets: SetData[]) => {
+    return sets.map(set => `${set.weight}kg × ${set.reps}`).join(' / ');
+  };
+
+  const getTotalVolume = (sets: SetData[]) => {
+    return sets.reduce((total, set) => total + (set.weight * set.reps), 0);
+  };
+
+  const groupedExercises = exercises.reduce((acc, exercise) => {
+    const category = exercise.category || 'Otros';
+    if (!acc[category]) {
+      acc[category] = [];
+    }
+    acc[category].push(exercise);
+    return acc;
+  }, {} as Record<string, Exercise[]>);
+
+  return (
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      {/* Exercise Selection */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.selectButton}
+          onPress={() => setShowExercisePicker(true)}
+        >
+          <Ionicons name=\"barbell\" size={24} color=\"#007AFF\" />
+          <Text style={selectedExercise ? styles.selectButtonTextActive : styles.selectButtonText}>
+            {selectedExercise ? selectedExercise.name : 'Seleccionar ejercicio'}
+          </Text>
+          <Ionicons name=\"chevron-down\" size={24} color=\"#007AFF\" />
+        </TouchableOpacity>
+      </View>
+
+      {/* Content */}
+      {loading && !stats ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size=\"large\" color=\"#007AFF\" />
+          <Text style={styles.loadingText}>Cargando...</Text>
+        </View>
+      ) : !selectedExercise ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name=\"stats-chart-outline\" size={80} color=\"#ccc\" />
+          <Text style={styles.emptyText}>Selecciona un ejercicio</Text>
+          <Text style={styles.emptySubtext}>para ver su historial</Text>
+        </View>
+      ) : stats && stats.history.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name=\"document-text-outline\" size={80} color=\"#ccc\" />
+          <Text style={styles.emptyText}>No hay registros</Text>
+          <Text style={styles.emptySubtext}>Aún no has registrado este ejercicio</Text>
+        </View>
+      ) : (
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          }
+        >
+          {/* Max Weight Card */}
+          {stats?.maxWorkout && (
+            <View style={[styles.card, styles.maxCard]}>
+              <View style={styles.cardHeader}>
+                <Ionicons name=\"trophy\" size={28} color=\"#FFD700\" />
+                <Text style={styles.cardTitle}>RÉCORD MÁXIMO</Text>
+              </View>
+              <View style={styles.cardContent}>
+                <Text style={styles.maxWeight}>{stats.maxWeight} kg</Text>
+                <Text style={styles.dateText}>{formatDate(stats.maxWorkout.date)}</Text>
+                <Text style={styles.setsText}>{formatSets(stats.maxWorkout.sets)}</Text>
+                <Text style={styles.volumeText}>
+                  Volumen Total: {getTotalVolume(stats.maxWorkout.sets)} kg
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* Last Workout Card */}
+          {stats?.lastWorkout && (
+            <View style={[styles.card, styles.lastCard]}>
+              <View style={styles.cardHeader}>
+                <Ionicons name=\"time\" size={28} color=\"#007AFF\" />
+                <Text style={styles.cardTitle}>ÚLTIMO REGISTRO</Text>
+              </View>
+              <View style={styles.cardContent}>
+                <Text style={styles.dateText}>{formatDate(stats.lastWorkout.date)}</Text>
+                <Text style={styles.setsText}>{formatSets(stats.lastWorkout.sets)}</Text>
+                <Text style={styles.volumeText}>
+                  Volumen Total: {getTotalVolume(stats.lastWorkout.sets)} kg
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* History Table */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Ionicons name=\"list\" size={24} color=\"#666\" />
+              <Text style={styles.cardTitle}>HISTORIAL</Text>
+            </View>
+            
+            {/* Table Header */}
+            <View style={styles.tableHeader}>
+              <Text style={[styles.tableHeaderText, styles.dateColumn]}>Fecha</Text>
+              <Text style={[styles.tableHeaderText, styles.setsColumn]}>Sets</Text>
+              <Text style={[styles.tableHeaderText, styles.volumeColumn]}>Volumen</Text>
+            </View>
+
+            {/* Table Rows */}
+            {stats?.history.map((workout, index) => {
+              const isMax = workout.id === stats.maxWorkout?.id;
+              const isLast = workout.id === stats.lastWorkout?.id;
+              
+              return (
+                <View
+                  key={workout.id}
+                  style={[
+                    styles.tableRow,
+                    index % 2 === 0 && styles.tableRowEven,
+                    isMax && styles.tableRowMax,
+                    isLast && styles.tableRowLast,
+                  ]}
+                >
+                  <View style={styles.dateColumn}>
+                    <Text style={styles.tableCellText}>{formatDate(workout.date)}</Text>
+                    {isMax && <Text style={styles.badgeMax}>MAX</Text>}
+                    {isLast && <Text style={styles.badgeLast}>ÚLTIMO</Text>}
+                  </View>
+                  <View style={styles.setsColumn}>
+                    <Text style={styles.tableCellText}>{workout.sets.length} sets</Text>
+                    <Text style={styles.setsDetailText}>{formatSets(workout.sets)}</Text>
+                  </View>
+                  <View style={styles.volumeColumn}>
+                    <Text style={styles.tableCellTextBold}>
+                      {getTotalVolume(workout.sets)} kg
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      )}
+
+      {/* Exercise Picker Modal */}
+      <Modal
+        visible={showExercisePicker}
+        animationType=\"slide\"
+        transparent={true}
+        onRequestClose={() => setShowExercisePicker(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Seleccionar Ejercicio</Text>
+              <TouchableOpacity onPress={() => setShowExercisePicker(false)}>
+                <Ionicons name=\"close\" size={28} color=\"#000\" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.exerciseList}>
+              {Object.entries(groupedExercises).map(([category, categoryExercises]) => (
+                <View key={category}>
+                  <Text style={styles.categoryTitle}>{category}</Text>
+                  {categoryExercises.map((exercise) => (
+                    <TouchableOpacity
+                      key={exercise.id}
+                      style={styles.exerciseItem}
+                      onPress={() => handleExerciseSelect(exercise)}
+                    >
+                      <Text style={styles.exerciseName}>{exercise.name}</Text>
+                      {selectedExercise?.id === exercise.id && (
+                        <Ionicons name=\"checkmark\" size={24} color=\"#007AFF\" />
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F2F2F7',
+  },
+  header: {
+    backgroundColor: '#fff',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+  },
+  selectButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  selectButtonText: {
+    flex: 1,
+    fontSize: 16,
+    color: '#999',
+  },
+  selectButtonTextActive: {
+    flex: 1,
+    fontSize: 16,
+    color: '#000',
+    fontWeight: '600',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#666',
+    marginTop: 16,
+  },
+  emptySubtext: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 8,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  card: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  maxCard: {
+    backgroundColor: '#FFF9E6',
+    borderWidth: 2,
+    borderColor: '#FFD700',
+  },
+  lastCard: {
+    backgroundColor: '#E8F4FD',
+    borderWidth: 2,
+    borderColor: '#007AFF',
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+  },
+  cardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#666',
+    letterSpacing: 0.5,
+  },
+  cardContent: {
+    gap: 8,
+  },
+  maxWeight: {
+    fontSize: 36,
+    fontWeight: 'bold',
+    color: '#FFD700',
+  },
+  dateText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000',
+  },
+  setsText: {
+    fontSize: 14,
+    color: '#666',
+  },
+  volumeText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  tableHeader: {
+    flexDirection: 'row',
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  tableHeaderText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#666',
+    textTransform: 'uppercase',
+  },
+  tableRow: {
+    flexDirection: 'row',
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+  },
+  tableRowEven: {
+    backgroundColor: '#FAFAFA',
+  },
+  tableRowMax: {
+    backgroundColor: '#FFF9E6',
+    borderLeftWidth: 4,
+    borderLeftColor: '#FFD700',
+  },
+  tableRowLast: {
+    backgroundColor: '#E8F4FD',
+    borderLeftWidth: 4,
+    borderLeftColor: '#007AFF',
+  },
+  dateColumn: {
+    flex: 2,
+  },
+  setsColumn: {
+    flex: 3,
+  },
+  volumeColumn: {
+    flex: 2,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  tableCellText: {
+    fontSize: 14,
+    color: '#000',
+  },
+  tableCellTextBold: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#000',
+  },
+  setsDetailText: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  badgeMax: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFD700',
+    backgroundColor: '#FFF9E6',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginTop: 4,
+    alignSelf: 'flex-start',
+  },
+  badgeLast: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#007AFF',
+    backgroundColor: '#E8F4FD',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginTop: 4,
+    alignSelf: 'flex-start',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: '70%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#000',
+  },
+  exerciseList: {
+    maxHeight: 500,
+  },
+  categoryTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#666',
+    marginTop: 16,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+  },
+  exerciseItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+  },
+  exerciseName: {
+    fontSize: 16,
+    color: '#000',
+  },
+});
+"

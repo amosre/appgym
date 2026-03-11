@@ -1,0 +1,665 @@
+/app/frontend/app/(tabs)/entry.tsx
+
+"import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  Switch,
+  Alert,
+  ActivityIndicator,
+  Modal,
+  Pressable,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+interface Exercise {
+  id: string;
+  name: string;
+  category?: string;
+  isDefault: boolean;
+}
+
+interface SetData {
+  setNumber: number;
+  weight: number;
+  reps: number;
+}
+
+export default function EntryScreen() {
+  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [selectedExercise, setSelectedExercise] = useState<Exercise | null>(null);
+  const [numberOfSets, setNumberOfSets] = useState<string>('3');
+  const [useSameWeight, setUseSameWeight] = useState(true);
+  const [singleWeight, setSingleWeight] = useState<string>('');
+  const [singleReps, setSingleReps] = useState<string>('');
+  const [sets, setSets] = useState<SetData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [showExercisePicker, setShowExercisePicker] = useState(false);
+  const [showAddExercise, setShowAddExercise] = useState(false);
+  const [newExerciseName, setNewExerciseName] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    loadExercises();
+  }, []);
+
+  useEffect(() => {
+    // Initialize sets array based on numberOfSets
+    const numSets = parseInt(numberOfSets) || 0;
+    if (numSets > 0 && !useSameWeight) {
+      setSets(
+        Array.from({ length: numSets }, (_, i) => ({
+          setNumber: i + 1,
+          weight: 0,
+          reps: 0,
+        }))
+      );
+    }
+  }, [numberOfSets, useSameWeight]);
+
+  const loadExercises = async () => {
+    try {
+      setLoading(true);
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/exercises`);
+      
+      if (response.ok) {
+        const data = await response.json();
+        setExercises(data);
+        
+        // If no exercises, initialize default ones
+        if (data.length === 0) {
+          await initializeExercises();
+        }
+      }
+    } catch (error) {
+      console.error('Error loading exercises:', error);
+      Alert.alert('Error', 'No se pudieron cargar los ejercicios');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const initializeExercises = async () => {
+    try {
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/exercises/init`, {
+        method: 'POST',
+      });
+      
+      if (response.ok) {
+        await loadExercises();
+      }
+    } catch (error) {
+      console.error('Error initializing exercises:', error);
+    }
+  };
+
+  const addNewExercise = async () => {
+    if (!newExerciseName.trim()) {
+      Alert.alert('Error', 'Por favor ingresa un nombre para el ejercicio');
+      return;
+    }
+
+    try {
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/exercises`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newExerciseName.trim() }),
+      });
+
+      if (response.ok) {
+        setNewExerciseName('');
+        setShowAddExercise(false);
+        await loadExercises();
+        Alert.alert('Éxito', 'Ejercicio agregado correctamente');
+      }
+    } catch (error) {
+      console.error('Error adding exercise:', error);
+      Alert.alert('Error', 'No se pudo agregar el ejercicio');
+    }
+  };
+
+  const updateSet = (index: number, field: 'weight' | 'reps', value: string) => {
+    const newSets = [...sets];
+    newSets[index] = {
+      ...newSets[index],
+      [field]: parseFloat(value) || 0,
+    };
+    setSets(newSets);
+  };
+
+  const saveWorkout = async () => {
+    if (!selectedExercise) {
+      Alert.alert('Error', 'Por favor selecciona un ejercicio');
+      return;
+    }
+
+    const numSets = parseInt(numberOfSets);
+    if (!numSets || numSets < 1) {
+      Alert.alert('Error', 'Por favor ingresa un número válido de sets');
+      return;
+    }
+
+    let workoutSets: SetData[];
+
+    if (useSameWeight) {
+      const weight = parseFloat(singleWeight);
+      const reps = parseInt(singleReps);
+      
+      if (!weight || !reps) {
+        Alert.alert('Error', 'Por favor ingresa peso y repeticiones válidos');
+        return;
+      }
+
+      workoutSets = Array.from({ length: numSets }, (_, i) => ({
+        setNumber: i + 1,
+        weight,
+        reps,
+      }));
+    } else {
+      if (sets.some(set => set.weight <= 0 || set.reps <= 0)) {
+        Alert.alert('Error', 'Por favor completa todos los sets con valores válidos');
+        return;
+      }
+      workoutSets = sets;
+    }
+
+    try {
+      setLoading(true);
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/workouts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          exerciseId: selectedExercise.id,
+          exerciseName: selectedExercise.name,
+          date: new Date().toISOString(),
+          sets: workoutSets,
+        }),
+      });
+
+      if (response.ok) {
+        Alert.alert('Éxito', 'Entrenamiento guardado correctamente');
+        // Reset form
+        setSingleWeight('');
+        setSingleReps('');
+        setSets([]);
+        setNumberOfSets('3');
+      } else {
+        Alert.alert('Error', 'No se pudo guardar el entrenamiento');
+      }
+    } catch (error) {
+      console.error('Error saving workout:', error);
+      Alert.alert('Error', 'No se pudo guardar el entrenamiento');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const filteredExercises = exercises.filter(ex =>
+    ex.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const groupedExercises = filteredExercises.reduce((acc, exercise) => {
+    const category = exercise.category || 'Otros';
+    if (!acc[category]) {
+      acc[category] = [];
+    }
+    acc[category].push(exercise);
+    return acc;
+  }, {} as Record<string, Exercise[]>);
+
+  return (
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+        {/* Exercise Selection */}
+        <View style={styles.section}>
+          <Text style={styles.label}>Ejercicio</Text>
+          <TouchableOpacity
+            style={styles.selectButton}
+            onPress={() => setShowExercisePicker(true)}
+          >
+            <Text style={selectedExercise ? styles.selectButtonTextActive : styles.selectButtonText}>
+              {selectedExercise ? selectedExercise.name : 'Seleccionar ejercicio'}
+            </Text>
+            <Ionicons name=\"chevron-down\" size={24} color=\"#007AFF\" />
+          </TouchableOpacity>
+        </View>
+
+        {/* Number of Sets */}
+        <View style={styles.section}>
+          <Text style={styles.label}>Número de Sets</Text>
+          <TextInput
+            style={styles.input}
+            value={numberOfSets}
+            onChangeText={setNumberOfSets}
+            keyboardType=\"numeric\"
+            placeholder=\"Ej: 3\"
+          />
+        </View>
+
+        {/* Same Weight Toggle */}
+        <View style={styles.section}>
+          <View style={styles.switchRow}>
+            <Text style={styles.label}>Usar mismo peso/reps para todos los sets</Text>
+            <Switch
+              value={useSameWeight}
+              onValueChange={setUseSameWeight}
+              trackColor={{ false: '#E5E5EA', true: '#007AFF' }}
+              thumbColor=\"#fff\"
+            />
+          </View>
+        </View>
+
+        {/* Inputs based on useSameWeight */}
+        {useSameWeight ? (
+          <View style={styles.section}>
+            <Text style={styles.label}>Peso y Repeticiones</Text>
+            <View style={styles.row}>
+              <View style={styles.halfInput}>
+                <Text style={styles.smallLabel}>Peso (kg)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={singleWeight}
+                  onChangeText={setSingleWeight}
+                  keyboardType=\"decimal-pad\"
+                  placeholder=\"Ej: 50\"
+                />
+              </View>
+              <View style={styles.halfInput}>
+                <Text style={styles.smallLabel}>Repeticiones</Text>
+                <TextInput
+                  style={styles.input}
+                  value={singleReps}
+                  onChangeText={setSingleReps}
+                  keyboardType=\"numeric\"
+                  placeholder=\"Ej: 10\"
+                />
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.section}>
+            <Text style={styles.label}>Sets Individuales</Text>
+            {sets.map((set, index) => (
+              <View key={index} style={styles.setRow}>
+                <Text style={styles.setNumber}>Set {set.setNumber}</Text>
+                <View style={styles.setInputs}>
+                  <TextInput
+                    style={styles.setInput}
+                    value={set.weight.toString()}
+                    onChangeText={(val) => updateSet(index, 'weight', val)}
+                    keyboardType=\"decimal-pad\"
+                    placeholder=\"Peso\"
+                  />
+                  <Text style={styles.setDivider}>×</Text>
+                  <TextInput
+                    style={styles.setInput}
+                    value={set.reps.toString()}
+                    onChangeText={(val) => updateSet(index, 'reps', val)}
+                    keyboardType=\"numeric\"
+                    placeholder=\"Reps\"
+                  />
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Save Button */}
+        <TouchableOpacity
+          style={[styles.saveButton, loading && styles.saveButtonDisabled]}
+          onPress={saveWorkout}
+          disabled={loading}
+        >
+          {loading ? (
+            <ActivityIndicator color=\"#fff\" />
+          ) : (
+            <>
+              <Ionicons name=\"checkmark-circle\" size={24} color=\"#fff\" />
+              <Text style={styles.saveButtonText}>Guardar Entrenamiento</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* Exercise Picker Modal */}
+      <Modal
+        visible={showExercisePicker}
+        animationType=\"slide\"
+        transparent={true}
+        onRequestClose={() => setShowExercisePicker(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Seleccionar Ejercicio</Text>
+              <TouchableOpacity onPress={() => setShowExercisePicker(false)}>
+                <Ionicons name=\"close\" size={28} color=\"#000\" />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder=\"Buscar ejercicio...\"
+              autoCapitalize=\"none\"
+            />
+
+            <ScrollView style={styles.exerciseList}>
+              {Object.entries(groupedExercises).map(([category, categoryExercises]) => (
+                <View key={category}>
+                  <Text style={styles.categoryTitle}>{category}</Text>
+                  {categoryExercises.map((exercise) => (
+                    <TouchableOpacity
+                      key={exercise.id}
+                      style={styles.exerciseItem}
+                      onPress={() => {
+                        setSelectedExercise(exercise);
+                        setShowExercisePicker(false);
+                        setSearchQuery('');
+                      }}
+                    >
+                      <Text style={styles.exerciseName}>{exercise.name}</Text>
+                      {selectedExercise?.id === exercise.id && (
+                        <Ionicons name=\"checkmark\" size={24} color=\"#007AFF\" />
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.addExerciseButton}
+              onPress={() => {
+                setShowExercisePicker(false);
+                setShowAddExercise(true);
+              }}
+            >
+              <Ionicons name=\"add-circle\" size={24} color=\"#fff\" />
+              <Text style={styles.addExerciseButtonText}>Agregar Nuevo Ejercicio</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add Exercise Modal */}
+      <Modal
+        visible={showAddExercise}
+        animationType=\"slide\"
+        transparent={true}
+        onRequestClose={() => setShowAddExercise(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.smallModalContent}>
+            <Text style={styles.modalTitle}>Nuevo Ejercicio</Text>
+            <TextInput
+              style={styles.input}
+              value={newExerciseName}
+              onChangeText={setNewExerciseName}
+              placeholder=\"Nombre del ejercicio\"
+              autoFocus
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.cancelButton}
+                onPress={() => {
+                  setShowAddExercise(false);
+                  setNewExerciseName('');
+                }}
+              >
+                <Text style={styles.cancelButtonText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmButton}
+                onPress={addNewExercise}
+              >
+                <Text style={styles.confirmButtonText}>Agregar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F2F2F7',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  section: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  label: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 8,
+  },
+  smallLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#666',
+    marginBottom: 4,
+  },
+  selectButton: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+  selectButtonText: {
+    fontSize: 16,
+    color: '#999',
+  },
+  selectButtonTextActive: {
+    fontSize: 16,
+    color: '#000',
+    fontWeight: '500',
+  },
+  input: {
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  halfInput: {
+    flex: 1,
+  },
+  setRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+  },
+  setNumber: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#007AFF',
+    width: 60,
+  },
+  setInputs: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  setInput: {
+    flex: 1,
+    backgroundColor: '#fff',
+    padding: 10,
+    borderRadius: 8,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+  setDivider: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#666',
+  },
+  saveButton: {
+    backgroundColor: '#007AFF',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 8,
+  },
+  saveButtonDisabled: {
+    opacity: 0.6,
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: '80%',
+  },
+  smallModalContent: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: '40%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#000',
+  },
+  searchInput: {
+    backgroundColor: '#F2F2F7',
+    padding: 12,
+    borderRadius: 8,
+    fontSize: 16,
+    marginBottom: 16,
+  },
+  exerciseList: {
+    maxHeight: 400,
+  },
+  categoryTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#666',
+    marginTop: 16,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+  },
+  exerciseItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+  },
+  exerciseName: {
+    fontSize: 16,
+    color: '#000',
+  },
+  addExerciseButton: {
+    backgroundColor: '#34C759',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 16,
+  },
+  addExerciseButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 16,
+  },
+  cancelButton: {
+    flex: 1,
+    backgroundColor: '#E5E5EA',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    color: '#000',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  confirmButton: {
+    flex: 1,
+    backgroundColor: '#007AFF',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  confirmButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});
+"

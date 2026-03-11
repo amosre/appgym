@@ -1,0 +1,201 @@
+/app/backend/server.py
+
+from fastapi import FastAPI, APIRouter, HTTPException
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+from pathlib import Path
+from pydantic import BaseModel, Field
+from typing import List, Optional
+import uuid
+from datetime import datetime
+from bson import ObjectId
+
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ['DB_NAME']]
+
+# Create the main app without a prefix
+app = FastAPI()
+
+# Create a router with the /api prefix
+api_router = APIRouter(prefix="/api")
+
+
+# Define Models
+class SetData(BaseModel):
+    setNumber: int
+    weight: float
+    reps: int
+
+class Exercise(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    category: Optional[str] = None
+    isDefault: bool = False
+
+class ExerciseCreate(BaseModel):
+    name: str
+    category: Optional[str] = None
+
+class Workout(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    exerciseId: str
+    exerciseName: str
+    date: datetime
+    sets: List[SetData]
+    createdAt: datetime = Field(default_factory=datetime.utcnow)
+
+class WorkoutCreate(BaseModel):
+    exerciseId: str
+    exerciseName: str
+    date: datetime
+    sets: List[SetData]
+
+class WorkoutResponse(BaseModel):
+    id: str
+    exerciseId: str
+    exerciseName: str
+    date: datetime
+    sets: List[SetData]
+    createdAt: datetime
+
+# Exercise Routes
+@api_router.get(\"/exercises\", response_model=List[Exercise])
+async def get_exercises():
+    \"\"\"Get all exercises\"\"\"
+    exercises = await db.exercises.find().to_list(1000)
+    return [Exercise(**exercise) for exercise in exercises]
+
+@api_router.post(\"/exercises\", response_model=Exercise)
+async def create_exercise(input: ExerciseCreate):
+    \"\"\"Create a new exercise\"\"\"
+    exercise = Exercise(name=input.name, category=input.category, isDefault=False)
+    await db.exercises.insert_one(exercise.dict())
+    return exercise
+
+@api_router.post(\"/exercises/init\")
+async def initialize_default_exercises():
+    \"\"\"Initialize default exercises (only run once)\"\"\"
+    # Check if exercises already exist
+    existing = await db.exercises.count_documents({})
+    if existing > 0:
+        return {\"message\": \"Exercises already initialized\"}
+    
+    default_exercises = [
+        # Pecho
+        {\"name\": \"Bench Press\", \"category\": \"Pecho\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Incline Press\", \"category\": \"Pecho\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Push-ups\", \"category\": \"Pecho\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Chest Fly\", \"category\": \"Pecho\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        # Espalda
+        {\"name\": \"Deadlift\", \"category\": \"Espalda\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Pull-ups\", \"category\": \"Espalda\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Barbell Rows\", \"category\": \"Espalda\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Lat Pulldown\", \"category\": \"Espalda\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        # Piernas
+        {\"name\": \"Squats\", \"category\": \"Piernas\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Leg Press\", \"category\": \"Piernas\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Lunges\", \"category\": \"Piernas\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Leg Curl\", \"category\": \"Piernas\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Leg Extension\", \"category\": \"Piernas\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        # Hombros
+        {\"name\": \"Shoulder Press\", \"category\": \"Hombros\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Lateral Raises\", \"category\": \"Hombros\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Front Raises\", \"category\": \"Hombros\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        # Brazos
+        {\"name\": \"Bicep Curls\", \"category\": \"Brazos\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Tricep Extensions\", \"category\": \"Brazos\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Hammer Curls\", \"category\": \"Brazos\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        # Core
+        {\"name\": \"Planks\", \"category\": \"Core\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Crunches\", \"category\": \"Core\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+        {\"name\": \"Russian Twists\", \"category\": \"Core\", \"isDefault\": True, \"id\": str(uuid.uuid4())},
+    ]
+    
+    await db.exercises.insert_many(default_exercises)
+    return {\"message\": f\"Initialized {len(default_exercises)} default exercises\"}
+
+# Workout Routes
+@api_router.post(\"/workouts\", response_model=WorkoutResponse)
+async def create_workout(input: WorkoutCreate):
+    \"\"\"Create a new workout entry\"\"\"
+    workout = Workout(
+        exerciseId=input.exerciseId,
+        exerciseName=input.exerciseName,
+        date=input.date,
+        sets=input.sets
+    )
+    await db.workouts.insert_one(workout.dict())
+    return workout
+
+@api_router.get(\"/workouts\", response_model=List[WorkoutResponse])
+async def get_all_workouts():
+    \"\"\"Get all workouts\"\"\"
+    workouts = await db.workouts.find().sort(\"date\", -1).to_list(1000)
+    return [WorkoutResponse(**workout) for workout in workouts]
+
+@api_router.get(\"/workouts/{exercise_id}\", response_model=List[WorkoutResponse])
+async def get_workouts_by_exercise(exercise_id: str):
+    \"\"\"Get all workouts for a specific exercise\"\"\"
+    workouts = await db.workouts.find({\"exerciseId\": exercise_id}).sort(\"date\", -1).to_list(1000)
+    return [WorkoutResponse(**workout) for workout in workouts]
+
+@api_router.get(\"/workouts/stats/{exercise_id}\")
+async def get_exercise_stats(exercise_id: str):
+    \"\"\"Get statistics for a specific exercise (max weight, last workout)\"\"\"
+    workouts = await db.workouts.find({\"exerciseId\": exercise_id}).sort(\"date\", -1).to_list(1000)
+    
+    if not workouts:
+        return {\"maxWeight\": None, \"lastWorkout\": None, \"history\": []}
+    
+    # Find max weight across all sets
+    max_weight = 0
+    max_workout = None
+    
+    for workout in workouts:
+        for set_data in workout.get(\"sets\", []):
+            if set_data[\"weight\"] > max_weight:
+                max_weight = set_data[\"weight\"]
+                max_workout = workout
+    
+    last_workout = workouts[0] if workouts else None
+    
+    return {
+        \"maxWeight\": max_weight,
+        \"maxWorkout\": WorkoutResponse(**max_workout) if max_workout else None,
+        \"lastWorkout\": WorkoutResponse(**last_workout) if last_workout else None,
+        \"history\": [WorkoutResponse(**w) for w in workouts]
+    }
+@api_router.get("/")
+async def root():
+      return {\"message\": \"Gym Tracker API\"}
+# Include the router in the main app
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()
+

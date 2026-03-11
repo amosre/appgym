@@ -1,0 +1,7 @@
+/app/frontend/.env
+
+EXPO_TUNNEL_SUBDOMAIN=fitness-log-app-2
+EXPO_PACKAGER_HOSTNAME=https://fitness-log-app-2.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://fitness-log-app-2.preview.emergentagent.com
+EXPO_USE_FAST_RESOLVER="1"
+METRO_CACHE_ROOT=/app/frontend/.metro-cache
